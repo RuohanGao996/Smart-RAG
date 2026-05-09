@@ -1,0 +1,79 @@
+---
+description: Smart-RAG 项目愿景、技术栈、架构与分阶段开发（会话记忆）
+alwaysApply: true
+---
+
+# Smart-RAG Agent — 项目记忆
+
+## 协作与开发节奏（必须遵守）
+
+- 开发**分步进行**；执行**每一步之前**，先用简短说明告知：**本步要做什么**、**会动哪些文件/目录**、**验收标准是什么**。
+- **未经用户明确确认（回复同意 / 无误 / 可以开始等），不得开始写代码、跑命令或改仓库。**
+- 用户确认后再实施；若用户提出修改，先对齐计划再动手。
+
+## 愿景
+
+具备**自反思逻辑**的 Agentic RAG Web 应用：非线性文档问答，而是能**诊断检索质量**、**自动优化查询**、并**严格做幻觉检查**的专家级知识助理。用户可上传多源文档（PDF、Markdown、技术笔记），向量化后由 AI Agent **多轮迭代检索**，保证输出高可信度。
+
+**进化式架构**：MVP 使用 Supabase，通过抽象层（`BaseVectorStore`、`BaseStorage`）便于未来迁移 GCP（Cloud SQL / GCS）等，尽量少改业务代码。
+
+## 核心痛点与对应设计
+
+- **检索低效（Retrieval Gap）**：模糊提问与文档术语不匹配 → **Query Rewriter** + 向量检索循环。
+- **AI 幻觉**：无依据时禁止编造 → **Grader**（相关性阈值，如 &lt;0.7 触发重写再检）+ **Hallucination Checker**（生成与检索 chunks 对齐）。
+- **知识孤岛**：简历/论文/笔记等非结构化数据 → 统一 ingest、切块、元数据，支持跨文档总结与分析。
+
+## 技术栈
+
+- **前端**：Next.js（App Router）、Tailwind CSS、Lucide React；流式渲染对话。
+- **后端**：FastAPI（Python），异步处理 Agent 与文件解析。
+- **Agent**：**LangGraph**（状态机管理循环，非简单 Chain）。
+- **数据库 / 向量**：Supabase（PostgreSQL + **pgvector**）。
+- **文件存储**：Supabase Storage（S3 兼容）；预留迁 Azure Blob / 其他对象存储的接口思路。
+- **LLM / Embedding**：GPT-4o 或 Claude 3.5 Sonnet（推理）；OpenAI **text-embedding-3-small**（1536 维，与 `vector(1536)` 一致）。
+- **Python 依赖方向**：`fastapi`、`uvicorn`、`langgraph`、`langchain-openai`、`supabase`、`python-multipart`、`unstructured[pdf]`、`pydantic-settings` 等。
+
+## 目录结构（目标）
+
+- `backend/app/api` — FastAPI 路由（upload、chat、status）
+- `backend/app/core` — 配置、LangGraph 状态定义、Prompts
+- `backend/app/interfaces` — 抽象基类：`BaseVectorStore`、`BaseStorage`（与 Supabase 解耦）
+- `backend/app/services` — 具体实现：`SupabaseVectorStore`、`SupabaseStorage`
+- `backend/app/utils` — 文档解析、分块
+- `frontend/` — Next.js 应用
+
+## 抽象接口职责
+
+- **BaseVectorStore**：`upsert_vectors`、`similarity_search`（类型注解完整，不依赖 Supabase 具体库）。
+- **BaseStorage**：`upload_file`、`get_public_url`。
+
+## 数据库 Schema（Supabase）
+
+- **documents**：文件元数据（如 `id`、`user_id`、`filename`、`storage_path` / `storage_url`、`status` 等）。
+- **doc_chunks**：`content`、`embedding vector(1536)`、`metadata jsonb`（需包含 filename、storage_path、page_number 等完整元数据）。
+
+## 入库流水线（Ingestion）
+
+1. 接收文件（如 PDF）→ **BaseStorage** 保存。
+2. 解析：`unstructured` 或 PyPDF2 提取文本。
+3. 分块：**Recursive Character Splitting**（约 1000 tokens，约 **15% overlap**）。
+4. 向量化：OpenAI `text-embedding-3-small`。
+5. 持久化：**BaseVectorStore** 写入 `doc_chunks`，并维护 `documents` 状态。
+
+## Agentic RAG（LangGraph 节点）
+
+1. **Router**：闲聊直接答；涉及知识库则进入检索路径。
+2. **Retriever**：Supabase/pgvector **余弦相似度**检索。
+3. **Grader**：评估检索结果；**score &lt; threshold**（如 0.7）→ **Query Rewriter** → 再检索；**≥ threshold** → **Generator**。
+4. **Generator**：结合上下文生成答案。
+5. **Hallucination Checker**：最终闸门；生成内容须可被检索 chunks 支撑，否则打回重做或拒答（具体策略实现时定稿）。
+
+## 建议开发阶段
+
+0. 仓库与环境：`pydantic-settings`、Supabase 项目、SQL 与权限（多用户时 RLS）。
+1. 抽象与基建：`BaseVectorStore` / `BaseStorage`、Supabase 实现、配置。
+2. 入库：`/upload` 端到端（Storage → 解析 → 分块 → embedding → DB）。
+3. 基础 RAG：检索 + 生成 + 流式 API，前后端联调。
+4. LangGraph 全图：Router、Grader、Rewriter 循环、Hallucination Checker、状态与迭代上限。
+5. 前端产品化：上传、文档状态、对话与流式、低置信/拒答 UX。
+6. 质量与演进：评测、阈值调参、可观测性、第二套存储/向量适配（GCP 等）、扩展 Markdown 等格式。
