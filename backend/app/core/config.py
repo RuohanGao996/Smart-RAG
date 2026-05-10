@@ -12,7 +12,9 @@ class Settings(BaseSettings):
 
     supabase_url: str
     supabase_service_role_key: str
-    openai_api_key: str
+    supabase_storage_bucket: str = "documents"
+    supabase_storage_signed_url_expires_seconds: int = 3600
+    openai_api_key: str | None = None
     openai_embedding_model: str = "text-embedding-3-small"
 
 
